@@ -20,6 +20,14 @@ func parseLine(reader *bufio.Reader) (string, error) {
 	return strings.TrimSpace(line), nil 
 }
 
+func buildSuccessResponse(body string) string {
+	statusLine := "HTTP/1.1 200 OK"
+	contentType := "Content-Type: text/plain"
+	contentLength := fmt.Sprintf("Content-Length: %d", len(body))
+	response := strings.Join([]string{statusLine, contentType, contentLength, "", body}, "\r\n")
+	return response
+}
+
 func main() {
 	fmt.Println("Logs from your program will appear here!")
 
@@ -62,14 +70,19 @@ func main() {
 		split := strings.SplitN(headerLine, ":", 2)
 		headerMap[split[0]] = strings.TrimSpace(split[1])
 	}
+	
 
 	// echo check
 	if strings.HasPrefix(target, "/echo/") {
 		echoString := strings.TrimPrefix(target, "/echo/")
-		statusLine := "HTTP/1.1 200 OK"
-		contentType := "Content-Type: text/plain"
-		contentLength := fmt.Sprintf("Content-Length: %d", len(echoString))
-		response := strings.Join([]string{statusLine, contentType, contentLength, "", echoString}, "\r\n")
+		response := buildSuccessResponse(echoString)
+		conn.Write([]byte(response))
+	} 
+
+	// user-agent check
+	if strings.HasPrefix(target, "/user-agent") {
+		userAgentString := headerMap["User-Agent"] 
+		response := buildSuccessResponse(userAgentString)
 		conn.Write([]byte(response))
 	} 
 
