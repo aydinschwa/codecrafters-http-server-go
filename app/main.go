@@ -2,15 +2,18 @@ package main
 
 import (
 	"bufio"
+	"flag"
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
 // Ensures gofmt doesn't remove the "net" and "os" imports above (feel free to remove this!)
 var _ = net.Listen
 var _ = os.Exit
+var fileDirectory *string
 
 func parseLine(reader *bufio.Reader) (string, error) {
 	line, err := reader.ReadString('\n')
@@ -20,11 +23,11 @@ func parseLine(reader *bufio.Reader) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-func buildSuccessResponse(body string) string {
+func buildSuccessResponse(body string, contentType string) string {
 	statusLine := "HTTP/1.1 200 OK"
-	contentType := "Content-Type: text/plain"
-	contentLength := fmt.Sprintf("Content-Length: %d", len(body))
-	response := strings.Join([]string{statusLine, contentType, contentLength, "", body}, "\r\n")
+	contentTypeHeader := fmt.Sprintf("Content-Type: %s", contentType)
+	contentLengthHeader := fmt.Sprintf("Content-Length: %d", len(body))
+	response := strings.Join([]string{statusLine, contentTypeHeader, contentLengthHeader, "", body}, "\r\n")
 	return response
 }
 
@@ -60,21 +63,36 @@ func handleConnection(conn net.Conn) {
 		headerMap[split[0]] = strings.TrimSpace(split[1])
 	}
 
-	// echo check
+	// echo endpoint 
 	if strings.HasPrefix(target, "/echo/") {
 		echoString := strings.TrimPrefix(target, "/echo/")
-		response := buildSuccessResponse(echoString)
+		response := buildSuccessResponse(echoString, "text/plain")
 		conn.Write([]byte(response))
 		return
 	}
 
-	// user-agent check
+	// user-agent endpoint 
 	if strings.HasPrefix(target, "/user-agent") {
 		userAgentString := headerMap["User-Agent"]
-		response := buildSuccessResponse(userAgentString)
+		response := buildSuccessResponse(userAgentString, "text/plain")
 		conn.Write([]byte(response))
 		return
 	}
+
+	if strings.HasPrefix(target, "/files/") {
+
+		fileNameString := strings.TrimPrefix(target, "/files/")
+		path := filepath.Join(*fileDirectory, fileNameString) 
+		dat, err := os.ReadFile(path)
+		if err != nil {
+			fmt.Println("error reading file!", err.Error())
+			conn.Write([]byte("HTTP/1.1 404 Not Found\r\n\r\n"))
+			return
+		}
+		body := string(dat)
+		response := buildSuccessResponse(body, "application/octet-stream")
+		conn.Write([]byte(response))
+}
 
 	// Target check
 	// Random path must return Not Found
@@ -88,6 +106,9 @@ func handleConnection(conn net.Conn) {
 
 func main() {
 	fmt.Println("Logs from your program will appear here!")
+
+	fileDirectory = flag.String("directory", "", "directory to serve files from")
+	flag.Parse()
 
 	l, err := net.Listen("tcp", "0.0.0.0:4221")
 	if err != nil {
