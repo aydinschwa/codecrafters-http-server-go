@@ -17,7 +17,7 @@ func parseLine(reader *bufio.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(line), nil 
+	return strings.TrimSpace(line), nil
 }
 
 func buildSuccessResponse(body string) string {
@@ -28,27 +28,16 @@ func buildSuccessResponse(body string) string {
 	return response
 }
 
-func main() {
-	fmt.Println("Logs from your program will appear here!")
-
-	l, err := net.Listen("tcp", "0.0.0.0:4221")
-	if err != nil {
-		fmt.Println("Failed to bind to port 4221")
-		os.Exit(1)
-	}
-	
-	conn, err := l.Accept()
-	if err != nil {
-		fmt.Println("Error accepting connection: ", err.Error())
-		os.Exit(1)
-	}
+func handleConnection(conn net.Conn) {
+	// deferring will run this whenever the function finishes
+	defer conn.Close()
 
 	reader := bufio.NewReader(conn)
 
-	requestLine, err := parseLine(reader) 
+	requestLine, err := parseLine(reader)
 	if err != nil {
 		fmt.Println("Error parsing request line: ", err.Error())
-		os.Exit(1)
+		return
 	}
 
 	split := strings.SplitN(requestLine, " ", 3)
@@ -60,7 +49,7 @@ func main() {
 		headerLine, err := parseLine(reader)
 		if err != nil {
 			fmt.Println("error parsing header line", err.Error())
-			os.Exit(1)
+			return
 		}
 
 		if headerLine == "" {
@@ -70,28 +59,49 @@ func main() {
 		split := strings.SplitN(headerLine, ":", 2)
 		headerMap[split[0]] = strings.TrimSpace(split[1])
 	}
-	
 
 	// echo check
 	if strings.HasPrefix(target, "/echo/") {
 		echoString := strings.TrimPrefix(target, "/echo/")
 		response := buildSuccessResponse(echoString)
 		conn.Write([]byte(response))
-	} 
+		return
+	}
 
 	// user-agent check
 	if strings.HasPrefix(target, "/user-agent") {
-		userAgentString := headerMap["User-Agent"] 
+		userAgentString := headerMap["User-Agent"]
 		response := buildSuccessResponse(userAgentString)
 		conn.Write([]byte(response))
-	} 
+		return
+	}
 
-	// Target check. 
+	// Target check
 	// Random path must return Not Found
-	// Main path must return 200 
+	// Main path must return 200
 	if target != "/" {
 		conn.Write([]byte("HTTP/1.1 404 Not Found\r\n\r\n"))
 	} else {
 		conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
+	}
+}
+
+func main() {
+	fmt.Println("Logs from your program will appear here!")
+
+	l, err := net.Listen("tcp", "0.0.0.0:4221")
+	if err != nil {
+		fmt.Println("Failed to bind to port 4221")
+		os.Exit(1)
+	}
+
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			fmt.Println("Error accepting connection: ", err.Error())
+			os.Exit(1)
+		}
+
+		go handleConnection(conn)
 	}
 }
