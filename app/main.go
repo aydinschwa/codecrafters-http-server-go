@@ -25,11 +25,15 @@ func parseLine(reader *bufio.Reader) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-func buildSuccessResponse(body string, contentType string) string {
-	statusLine := "HTTP/1.1 200 OK"
+func buildResponse(statusLine string, body string, contentType string, shouldClose bool) string {
 	contentTypeHeader := fmt.Sprintf("Content-Type: %s", contentType)
 	contentLengthHeader := fmt.Sprintf("Content-Length: %d", len(body))
-	response := strings.Join([]string{statusLine, contentTypeHeader, contentLengthHeader, "", body}, "\r\n")
+	var response string
+	if shouldClose {
+		response = strings.Join([]string{statusLine, contentTypeHeader, contentLengthHeader, "Connection: close", "", body}, "\r\n")
+	} else {
+		response = strings.Join([]string{statusLine, contentTypeHeader, contentLengthHeader, "", body}, "\r\n")
+	}
 	return response
 }
 
@@ -38,13 +42,8 @@ func handleConnection(conn net.Conn) {
 	defer conn.Close()
 
 	reader := bufio.NewReader(conn)
-	closeConnection := false
 
 	for {
-
-		if closeConnection {
-			return
-		}
 
 		requestLine, err := parseLine(reader)
 		if err != nil {
@@ -53,8 +52,7 @@ func handleConnection(conn net.Conn) {
 		}
 
 		split := strings.SplitN(requestLine, " ", 3)
-		method, target, version := split[0], split[1], split[2]
-		fmt.Println(method, target, version)
+		method, target, _ := split[0], split[1], split[2]
 
 		headerMap := make(map[string]string)
 		for {
@@ -72,28 +70,26 @@ func handleConnection(conn net.Conn) {
 			headerMap[split[0]] = strings.TrimSpace(split[1])
 		}
 
+		shouldClose := false
 		if headerMap["Connection"] == "close" {
-			closeConnection = true	
+			shouldClose = true
 		}
+
+		var response string
+		switch {
 
 		// echo endpoint
-		if strings.HasPrefix(target, "/echo/") {
+		case strings.HasPrefix(target, "/echo/"):
 			echoString := strings.TrimPrefix(target, "/echo/")
-			response := buildSuccessResponse(echoString, "text/plain")
-			conn.Write([]byte(response))
-			continue	
-		}
+			response = buildResponse("HTTP/1.1 200 OK", echoString, "text/plain", shouldClose)
 
 		// user-agent endpoint
-		if strings.HasPrefix(target, "/user-agent") {
+		case strings.HasPrefix(target, "/user-agent"):
 			userAgentString := headerMap["User-Agent"]
-			response := buildSuccessResponse(userAgentString, "text/plain")
-			conn.Write([]byte(response))
-			continue	
-		}
+			response = buildResponse("HTTP/1.1 200 OK", userAgentString, "text/plain", shouldClose)
 
 		// files endpoint
-		if strings.HasPrefix(target, "/files/") {
+		case strings.HasPrefix(target, "/files/"):
 			fileNameString := strings.TrimPrefix(target, "/files/")
 
 			// POST method
@@ -101,8 +97,8 @@ func handleConnection(conn net.Conn) {
 				contentLength, err := strconv.Atoi(headerMap["Content-Length"])
 				if err != nil {
 					fmt.Println("error parsing content length!", err.Error())
-					conn.Write([]byte("HTTP/1.1 500 Internal Error\r\n\r\n"))
-					continue	
+					response = buildResponse("HTTP/1.1 500 Internal Server Error", "", "text/plain", shouldClose)
+					break
 				}
 
 				// populate body
@@ -113,12 +109,12 @@ func handleConnection(conn net.Conn) {
 				err = os.WriteFile(path, body, 0644)
 				if err != nil {
 					fmt.Println("error writing file!", err.Error())
-					conn.Write([]byte("HTTP/1.1 500 Internal Error\r\n\r\n"))
-					continue
+					response = buildResponse("HTTP/1.1 500 Internal Server Error", "", "text/plain", shouldClose)
+					break
 				}
 
-				conn.Write([]byte("HTTP/1.1 201 Created\r\n\r\n"))
-				continue
+				response = buildResponse("HTTP/1.1 201 Created", "", "text/plain", shouldClose)
+				break
 			}
 
 			// de facto GET method
@@ -126,23 +122,25 @@ func handleConnection(conn net.Conn) {
 			dat, err := os.ReadFile(path)
 			if err != nil {
 				fmt.Println("error reading file!", err.Error())
-				conn.Write([]byte("HTTP/1.1 404 Not Found\r\n\r\n"))
-				continue
+				response = buildResponse("HTTP/1.1 404 Not Found", "", "text/plain", shouldClose)
+				break
 			}
 			body := string(dat)
-			response := buildSuccessResponse(body, "application/octet-stream")
-			conn.Write([]byte(response))
-			continue
-		}
+			response = buildResponse("HTTP/1.1 200 OK", body, "application/octet-stream", shouldClose)
 
 		// Target check
 		// Random path must return Not Found
 		// Main path must return 200
-		if target != "/" {
-			conn.Write([]byte("HTTP/1.1 404 Not Found\r\n\r\n"))
-		} else {
-			conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
-		}	
+		case target != "/":
+			response = buildResponse("HTTP/1.1 404 Not Found", "", "text/plain", shouldClose)
+
+		case target == "/":
+			response = buildResponse("HTTP/1.1 200 OK", "", "application/octet-stream", shouldClose)
+		}
+		conn.Write([]byte(response))
+		if shouldClose {
+			return
+		}
 	}
 }
 
