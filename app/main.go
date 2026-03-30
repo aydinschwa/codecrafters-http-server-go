@@ -172,10 +172,8 @@ func handleConnection(conn net.Conn) {
 				response = buildResponse("HTTP/1.1 404 Not Found", responseHeaders, []byte{})
 				break
 			}
-			bodyString := string(dat)
-			body := []byte(bodyString)
 			responseHeaders["Content-Type"] = "application/octet-stream"
-			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, body)
+			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, dat)
 
 		// Target check
 		// Random path must return Not Found
