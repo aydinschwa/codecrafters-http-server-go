@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"flag"
 	"fmt"
 	"io"
@@ -26,20 +28,39 @@ func parseLine(reader *bufio.Reader) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-func buildResponse(statusLine string, responseHeaders map[string]string, body string) string {
+func gzipBody(body []byte) []byte {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, err := zw.Write(body)
+	if err != nil {
+		return body
+	}
+	err = zw.Close()
+	if err != nil {
+		return body
+	}
+	return buf.Bytes()
+}
+
+func buildResponse(statusLine string, responseHeaders map[string]string, body []byte) []byte {
 
 	headers := make(map[string]string)
 	maps.Copy(headers, responseHeaders)
 
+	if headers["Content-Encoding"] == "gzip" {
+		body = gzipBody(body)
+	}
 	headers["Content-Length"] = strconv.Itoa(len(body))
 
 	headerLines := []string{statusLine}
 	for key, value := range headers {
 		headerLines = append(headerLines, fmt.Sprintf("%s: %s", key, value))
 	}
-	headerLines = append(headerLines, "", body)
+	headerLines = append(headerLines, "", "")
 
-	return strings.Join(headerLines, "\r\n")
+	response := []byte(strings.Join(headerLines, "\r\n"))
+	response = append(response, body...)
+	return response
 }
 
 func acceptsEncoding(header string, target string) bool {
@@ -94,18 +115,20 @@ func handleConnection(conn net.Conn) {
 			responseHeaders["Content-Encoding"] = "gzip"
 		}
 
-		var response string
+		var response []byte
 		switch {
 
 		// echo endpoint
 		case strings.HasPrefix(target, "/echo/"):
 			echoString := strings.TrimPrefix(target, "/echo/")
-			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, echoString)
+			body := []byte(echoString)
+			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, body)
 
 		// user-agent endpoint
 		case strings.HasPrefix(target, "/user-agent"):
 			userAgentString := requestHeaders["User-Agent"]
-			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, userAgentString)
+			body := []byte(userAgentString)
+			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, body)
 
 		// files endpoint
 		case strings.HasPrefix(target, "/files/"):
@@ -116,7 +139,7 @@ func handleConnection(conn net.Conn) {
 				contentLength, err := strconv.Atoi(requestHeaders["Content-Length"])
 				if err != nil {
 					fmt.Println("error parsing content length!", err.Error())
-					response = buildResponse("HTTP/1.1 500 Internal Server Error", responseHeaders, "")
+					response = buildResponse("HTTP/1.1 500 Internal Server Error", responseHeaders, []byte{})
 					break
 				}
 
@@ -125,7 +148,7 @@ func handleConnection(conn net.Conn) {
 				_, err = io.ReadFull(reader, body)
 				if err != nil {
 					fmt.Println("error reading request body!", err.Error())
-					response = buildResponse("HTTP/1.1 500 Internal Server Error", responseHeaders, "")
+					response = buildResponse("HTTP/1.1 500 Internal Server Error", responseHeaders, []byte{})
 					break
 				}
 
@@ -133,11 +156,11 @@ func handleConnection(conn net.Conn) {
 				err = os.WriteFile(path, body, 0644)
 				if err != nil {
 					fmt.Println("error writing file!", err.Error())
-					response = buildResponse("HTTP/1.1 500 Internal Server Error", responseHeaders, "")
+					response = buildResponse("HTTP/1.1 500 Internal Server Error", responseHeaders, []byte{})
 					break
 				}
 
-				response = buildResponse("HTTP/1.1 201 Created", responseHeaders, "")
+				response = buildResponse("HTTP/1.1 201 Created", responseHeaders, []byte{})
 				break
 			}
 
@@ -146,10 +169,11 @@ func handleConnection(conn net.Conn) {
 			dat, err := os.ReadFile(path)
 			if err != nil {
 				fmt.Println("error reading file!", err.Error())
-				response = buildResponse("HTTP/1.1 404 Not Found", responseHeaders, "")
+				response = buildResponse("HTTP/1.1 404 Not Found", responseHeaders, []byte{})
 				break
 			}
-			body := string(dat)
+			bodyString := string(dat)
+			body := []byte(bodyString)
 			responseHeaders["Content-Type"] = "application/octet-stream"
 			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, body)
 
@@ -157,12 +181,12 @@ func handleConnection(conn net.Conn) {
 		// Random path must return Not Found
 		// Main path must return 200
 		case target != "/":
-			response = buildResponse("HTTP/1.1 404 Not Found", responseHeaders, "")
+			response = buildResponse("HTTP/1.1 404 Not Found", responseHeaders, []byte{})
 
 		case target == "/":
-			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, "")
+			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, []byte{})
 		}
-		conn.Write([]byte(response))
+		conn.Write(response)
 		if requestHeaders["Connection"] == "close" {
 			return
 		}
