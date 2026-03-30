@@ -46,7 +46,6 @@ func main() {
 	split := strings.SplitN(requestLine, " ", 3)
 	method, target, version := split[0], split[1], split[2]
 	fmt.Println(method, target, version)
-	fmt.Println(requestLine)
 
 	headerMap := make(map[string]string)
 	for {
@@ -57,14 +56,22 @@ func main() {
 		}
 
 		if headerLine == "" {
-			fmt.Println("DONE")
 			break
 		}
 
 		split := strings.SplitN(headerLine, ":", 2)
 		headerMap[split[0]] = strings.TrimSpace(split[1])
-		fmt.Println(headerMap)
 	}
+
+	// echo check
+	if strings.HasPrefix(target, "/echo/") {
+		echoString := strings.TrimPrefix(target, "/echo/")
+		statusLine := "HTTP/1.1 200 OK"
+		contentType := "Content-Type: text/plain"
+		contentLength := fmt.Sprintf("Content-Length: %d", len(echoString))
+		response := strings.Join([]string{statusLine, contentType, contentLength, "", echoString}, "\r\n")
+		conn.Write([]byte(response))
+	} 
 
 	// Target check. 
 	// Random path must return Not Found
