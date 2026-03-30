@@ -32,14 +32,23 @@ func buildResponse(statusLine string, responseHeaders map[string]string, body st
 	maps.Copy(headers, responseHeaders)
 
 	headers["Content-Length"] = strconv.Itoa(len(body))
-	
+
 	headerLines := []string{statusLine}
-	for key, value := range headers{
+	for key, value := range headers {
 		headerLines = append(headerLines, fmt.Sprintf("%s: %s", key, value))
 	}
 	headerLines = append(headerLines, "", body)
 
-	return strings.Join(headerLines, "\r\n") 
+	return strings.Join(headerLines, "\r\n")
+}
+
+func acceptsEncoding(header string, target string) bool {
+	for _, part := range strings.Split(header, ",") {
+		if strings.TrimSpace(part) == target {
+			return true
+		}
+	}
+	return false
 }
 
 func handleConnection(conn net.Conn) {
@@ -81,7 +90,7 @@ func handleConnection(conn net.Conn) {
 			responseHeaders["Connection"] = "close"
 		}
 
-		if requestHeaders["Accept-Encoding"] == "gzip" {
+		if acceptsEncoding(requestHeaders["Accept-Encoding"], "gzip") {
 			responseHeaders["Content-Encoding"] = "gzip"
 		}
 
@@ -148,14 +157,14 @@ func handleConnection(conn net.Conn) {
 		// Random path must return Not Found
 		// Main path must return 200
 		case target != "/":
-			response = buildResponse("HTTP/1.1 404 Not Found", responseHeaders, "") 
+			response = buildResponse("HTTP/1.1 404 Not Found", responseHeaders, "")
 
 		case target == "/":
 			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, "")
 		}
 		conn.Write([]byte(response))
 		if requestHeaders["Connection"] == "close" {
-			return	
+			return
 		}
 	}
 }
