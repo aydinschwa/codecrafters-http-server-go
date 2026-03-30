@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -25,16 +26,20 @@ func parseLine(reader *bufio.Reader) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-func buildResponse(statusLine string, body string, contentType string, shouldClose bool) string {
-	contentTypeHeader := fmt.Sprintf("Content-Type: %s", contentType)
-	contentLengthHeader := fmt.Sprintf("Content-Length: %d", len(body))
-	var response string
-	if shouldClose {
-		response = strings.Join([]string{statusLine, contentTypeHeader, contentLengthHeader, "Connection: close", "", body}, "\r\n")
-	} else {
-		response = strings.Join([]string{statusLine, contentTypeHeader, contentLengthHeader, "", body}, "\r\n")
+func buildResponse(statusLine string, responseHeaders map[string]string, body string) string {
+
+	headers := make(map[string]string)
+	maps.Copy(headers, responseHeaders)
+
+	headers["Content-Length"] = strconv.Itoa(len(body))
+	
+	headerLines := []string{statusLine}
+	for key, value := range headers{
+		headerLines = append(headerLines, fmt.Sprintf("%s: %s", key, value))
 	}
-	return response
+	headerLines = append(headerLines, "", body)
+
+	return strings.Join(headerLines, "\r\n") 
 }
 
 func handleConnection(conn net.Conn) {
@@ -54,7 +59,7 @@ func handleConnection(conn net.Conn) {
 		split := strings.SplitN(requestLine, " ", 3)
 		method, target, _ := split[0], split[1], split[2]
 
-		headerMap := make(map[string]string)
+		requestHeaders := make(map[string]string)
 		for {
 			headerLine, err := parseLine(reader)
 			if err != nil {
@@ -67,12 +72,17 @@ func handleConnection(conn net.Conn) {
 			}
 
 			split := strings.SplitN(headerLine, ":", 2)
-			headerMap[split[0]] = strings.TrimSpace(split[1])
+			requestHeaders[split[0]] = strings.TrimSpace(split[1])
 		}
 
-		shouldClose := false
-		if headerMap["Connection"] == "close" {
-			shouldClose = true
+		responseHeaders := map[string]string{"Content-Type": "text/plain"}
+
+		if requestHeaders["Connection"] == "close" {
+			responseHeaders["Connection"] = "close"
+		}
+
+		if requestHeaders["Accept-Encoding"] == "gzip" {
+			responseHeaders["Content-Encoding"] = "gzip"
 		}
 
 		var response string
@@ -81,12 +91,12 @@ func handleConnection(conn net.Conn) {
 		// echo endpoint
 		case strings.HasPrefix(target, "/echo/"):
 			echoString := strings.TrimPrefix(target, "/echo/")
-			response = buildResponse("HTTP/1.1 200 OK", echoString, "text/plain", shouldClose)
+			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, echoString)
 
 		// user-agent endpoint
 		case strings.HasPrefix(target, "/user-agent"):
-			userAgentString := headerMap["User-Agent"]
-			response = buildResponse("HTTP/1.1 200 OK", userAgentString, "text/plain", shouldClose)
+			userAgentString := requestHeaders["User-Agent"]
+			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, userAgentString)
 
 		// files endpoint
 		case strings.HasPrefix(target, "/files/"):
@@ -94,26 +104,31 @@ func handleConnection(conn net.Conn) {
 
 			// POST method
 			if method == "POST" {
-				contentLength, err := strconv.Atoi(headerMap["Content-Length"])
+				contentLength, err := strconv.Atoi(requestHeaders["Content-Length"])
 				if err != nil {
 					fmt.Println("error parsing content length!", err.Error())
-					response = buildResponse("HTTP/1.1 500 Internal Server Error", "", "text/plain", shouldClose)
+					response = buildResponse("HTTP/1.1 500 Internal Server Error", responseHeaders, "")
 					break
 				}
 
 				// populate body
 				body := make([]byte, contentLength)
 				_, err = io.ReadFull(reader, body)
+				if err != nil {
+					fmt.Println("error reading request body!", err.Error())
+					response = buildResponse("HTTP/1.1 500 Internal Server Error", responseHeaders, "")
+					break
+				}
 
 				path := filepath.Join(*fileDirectory, fileNameString)
 				err = os.WriteFile(path, body, 0644)
 				if err != nil {
 					fmt.Println("error writing file!", err.Error())
-					response = buildResponse("HTTP/1.1 500 Internal Server Error", "", "text/plain", shouldClose)
+					response = buildResponse("HTTP/1.1 500 Internal Server Error", responseHeaders, "")
 					break
 				}
 
-				response = buildResponse("HTTP/1.1 201 Created", "", "text/plain", shouldClose)
+				response = buildResponse("HTTP/1.1 201 Created", responseHeaders, "")
 				break
 			}
 
@@ -122,24 +137,25 @@ func handleConnection(conn net.Conn) {
 			dat, err := os.ReadFile(path)
 			if err != nil {
 				fmt.Println("error reading file!", err.Error())
-				response = buildResponse("HTTP/1.1 404 Not Found", "", "text/plain", shouldClose)
+				response = buildResponse("HTTP/1.1 404 Not Found", responseHeaders, "")
 				break
 			}
 			body := string(dat)
-			response = buildResponse("HTTP/1.1 200 OK", body, "application/octet-stream", shouldClose)
+			responseHeaders["Content-Type"] = "application/octet-stream"
+			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, body)
 
 		// Target check
 		// Random path must return Not Found
 		// Main path must return 200
 		case target != "/":
-			response = buildResponse("HTTP/1.1 404 Not Found", "", "text/plain", shouldClose)
+			response = buildResponse("HTTP/1.1 404 Not Found", responseHeaders, "") 
 
 		case target == "/":
-			response = buildResponse("HTTP/1.1 200 OK", "", "application/octet-stream", shouldClose)
+			response = buildResponse("HTTP/1.1 200 OK", responseHeaders, "")
 		}
 		conn.Write([]byte(response))
-		if shouldClose {
-			return
+		if requestHeaders["Connection"] == "close" {
+			return	
 		}
 	}
 }
