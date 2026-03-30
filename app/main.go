@@ -38,98 +38,111 @@ func handleConnection(conn net.Conn) {
 	defer conn.Close()
 
 	reader := bufio.NewReader(conn)
+	closeConnection := false
 
-	requestLine, err := parseLine(reader)
-	if err != nil {
-		fmt.Println("Error parsing request line: ", err.Error())
-		return
-	}
-
-	split := strings.SplitN(requestLine, " ", 3)
-	method, target, version := split[0], split[1], split[2]
-	fmt.Println(method, target, version)
-
-	headerMap := make(map[string]string)
 	for {
-		headerLine, err := parseLine(reader)
-		if err != nil {
-			fmt.Println("error parsing header line", err.Error())
+
+		if closeConnection {
 			return
 		}
 
-		if headerLine == "" {
-			break
+		requestLine, err := parseLine(reader)
+		if err != nil {
+			fmt.Println("Error parsing request line: ", err.Error())
+			return
 		}
 
-		split := strings.SplitN(headerLine, ":", 2)
-		headerMap[split[0]] = strings.TrimSpace(split[1])
-	}
+		split := strings.SplitN(requestLine, " ", 3)
+		method, target, version := split[0], split[1], split[2]
+		fmt.Println(method, target, version)
 
-	// echo endpoint 
-	if strings.HasPrefix(target, "/echo/") {
-		echoString := strings.TrimPrefix(target, "/echo/")
-		response := buildSuccessResponse(echoString, "text/plain")
-		conn.Write([]byte(response))
-		return
-	}
-
-	// user-agent endpoint 
-	if strings.HasPrefix(target, "/user-agent") {
-		userAgentString := headerMap["User-Agent"]
-		response := buildSuccessResponse(userAgentString, "text/plain")
-		conn.Write([]byte(response))
-		return
-	}
-
-	// files endpoint
-	if strings.HasPrefix(target, "/files/") {
-		fileNameString := strings.TrimPrefix(target, "/files/")
-
-		// POST method
-		if method == "POST" {
-			contentLength, err := strconv.Atoi(headerMap["Content-Length"])
+		headerMap := make(map[string]string)
+		for {
+			headerLine, err := parseLine(reader)
 			if err != nil {
-				fmt.Println("error parsing content length!", err.Error())
-				conn.Write([]byte("HTTP/1.1 500 Internal Error\r\n\r\n"))
+				fmt.Println("error parsing header line", err.Error())
 				return
 			}
 
-			// populate body
-			body := make([]byte, contentLength)
-			_, err = io.ReadFull(reader, body) 
+			if headerLine == "" {
+				break
+			}
 
+			split := strings.SplitN(headerLine, ":", 2)
+			headerMap[split[0]] = strings.TrimSpace(split[1])
+		}
+
+		if headerMap["Connection"] == "close" {
+			closeConnection = true	
+		}
+
+		// echo endpoint
+		if strings.HasPrefix(target, "/echo/") {
+			echoString := strings.TrimPrefix(target, "/echo/")
+			response := buildSuccessResponse(echoString, "text/plain")
+			conn.Write([]byte(response))
+			continue	
+		}
+
+		// user-agent endpoint
+		if strings.HasPrefix(target, "/user-agent") {
+			userAgentString := headerMap["User-Agent"]
+			response := buildSuccessResponse(userAgentString, "text/plain")
+			conn.Write([]byte(response))
+			continue	
+		}
+
+		// files endpoint
+		if strings.HasPrefix(target, "/files/") {
+			fileNameString := strings.TrimPrefix(target, "/files/")
+
+			// POST method
+			if method == "POST" {
+				contentLength, err := strconv.Atoi(headerMap["Content-Length"])
+				if err != nil {
+					fmt.Println("error parsing content length!", err.Error())
+					conn.Write([]byte("HTTP/1.1 500 Internal Error\r\n\r\n"))
+					continue	
+				}
+
+				// populate body
+				body := make([]byte, contentLength)
+				_, err = io.ReadFull(reader, body)
+
+				path := filepath.Join(*fileDirectory, fileNameString)
+				err = os.WriteFile(path, body, 0644)
+				if err != nil {
+					fmt.Println("error writing file!", err.Error())
+					conn.Write([]byte("HTTP/1.1 500 Internal Error\r\n\r\n"))
+					continue
+				}
+
+				conn.Write([]byte("HTTP/1.1 201 Created\r\n\r\n"))
+				continue
+			}
+
+			// de facto GET method
 			path := filepath.Join(*fileDirectory, fileNameString)
-			err = os.WriteFile(path, body, 0644)
+			dat, err := os.ReadFile(path)
 			if err != nil {
-				fmt.Println("error writing file!", err.Error())
-				conn.Write([]byte("HTTP/1.1 500 Internal Error\r\n\r\n"))
-				return
+				fmt.Println("error reading file!", err.Error())
+				conn.Write([]byte("HTTP/1.1 404 Not Found\r\n\r\n"))
+				continue
 			}
-
-			conn.Write([]byte("HTTP/1.1 201 Created\r\n\r\n"))
-			return 
+			body := string(dat)
+			response := buildSuccessResponse(body, "application/octet-stream")
+			conn.Write([]byte(response))
+			continue
 		}
 
-		// de facto GET method
-		path := filepath.Join(*fileDirectory, fileNameString) 
-		dat, err := os.ReadFile(path)
-		if err != nil {
-			fmt.Println("error reading file!", err.Error())
+		// Target check
+		// Random path must return Not Found
+		// Main path must return 200
+		if target != "/" {
 			conn.Write([]byte("HTTP/1.1 404 Not Found\r\n\r\n"))
-			return
-		}
-		body := string(dat)
-		response := buildSuccessResponse(body, "application/octet-stream")
-		conn.Write([]byte(response))
-}
-
-	// Target check
-	// Random path must return Not Found
-	// Main path must return 200
-	if target != "/" {
-		conn.Write([]byte("HTTP/1.1 404 Not Found\r\n\r\n"))
-	} else {
-		conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
+		} else {
+			conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
+		}	
 	}
 }
 
