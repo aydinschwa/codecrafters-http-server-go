@@ -1,14 +1,24 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"net"
 	"os"
+	"strings"
 )
 
 // Ensures gofmt doesn't remove the "net" and "os" imports above (feel free to remove this!)
 var _ = net.Listen
 var _ = os.Exit
+
+func parseLine(reader *bufio.Reader) (string, error) {
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(line), nil 
+}
 
 func main() {
 	fmt.Println("Logs from your program will appear here!")
@@ -25,5 +35,43 @@ func main() {
 		os.Exit(1)
 	}
 
-	conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
+	reader := bufio.NewReader(conn)
+
+	requestLine, err := parseLine(reader) 
+	if err != nil {
+		fmt.Println("Error parsing request line: ", err.Error())
+		os.Exit(1)
+	}
+
+	split := strings.SplitN(requestLine, " ", 3)
+	method, target, version := split[0], split[1], split[2]
+	fmt.Println(method, target, version)
+	fmt.Println(requestLine)
+
+	headerMap := make(map[string]string)
+	for {
+		headerLine, err := parseLine(reader)
+		if err != nil {
+			fmt.Println("error parsing header line", err.Error())
+			os.Exit(1)
+		}
+
+		if headerLine == "" {
+			fmt.Println("DONE")
+			break
+		}
+
+		split := strings.SplitN(headerLine, ":", 2)
+		headerMap[split[0]] = strings.TrimSpace(split[1])
+		fmt.Println(headerMap)
+	}
+
+	// Target check. 
+	// Random path must return Not Found
+	// Main path must return 200 
+	if target != "/" {
+		conn.Write([]byte("HTTP/1.1 404 Not Found\r\n\r\n"))
+	} else {
+		conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
+	}
 }
